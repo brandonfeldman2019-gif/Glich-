@@ -1,0 +1,218 @@
+name: Crear APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Escribir el proyecto
+        run: |
+          mkdir -p app/src/main/java/com/glitch/launcher
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.glitch.launcher'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.glitch.launcher'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent>
+              </queries>
+              <application android:label="Glitch Launcher" android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".Main" android:exported="true" android:launchMode="singleTask">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.HOME"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/glitch/launcher/Main.java <<'EOF'
+          package com.glitch.launcher;
+
+          import android.app.Activity;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.Drawable;
+          import android.os.*;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+
+          public class Main extends Activity {
+              static final Random R = new Random();
+              final Handler h = new Handler(Looper.getMainLooper());
+              final List<ResolveInfo> apps = new ArrayList<>();
+              GridView grid;
+              BaseAdapter adapter;
+
+              final Runnable tick = new Runnable() {
+                  public void run() {
+                      int n = grid.getChildCount();
+                      if (n > 0) {
+                          LinearLayout cell = (LinearLayout) grid.getChildAt(R.nextInt(n));
+                          ((Icon) cell.getChildAt(0)).glitch(150 + R.nextInt(850));
+                      }
+                      h.postDelayed(this, 300 + R.nextInt(500));
+                  }
+              };
+
+              int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  FrameLayout root = new FrameLayout(this);
+                  root.addView(new Fondo(this));
+                  grid = new GridView(this);
+                  grid.setNumColumns(4);
+                  grid.setVerticalSpacing(dp(18));
+                  grid.setPadding(dp(8), dp(16), dp(8), dp(16));
+                  grid.setClipToPadding(false);
+                  grid.setFitsSystemWindows(true);
+                  adapter = new BaseAdapter() {
+                      public int getCount() { return apps.size(); }
+                      public Object getItem(int i) { return apps.get(i); }
+                      public long getItemId(int i) { return i; }
+                      public View getView(int i, View old, ViewGroup parent) {
+                          LinearLayout cell = (LinearLayout) old;
+                          if (cell == null) {
+                              cell = new LinearLayout(Main.this);
+                              cell.setOrientation(LinearLayout.VERTICAL);
+                              cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                              cell.addView(new Icon(Main.this), dp(64), dp(56));
+                              TextView t = new TextView(Main.this);
+                              t.setTextColor(Color.WHITE);
+                              t.setTextSize(12);
+                              t.setMaxLines(1);
+                              t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                              t.setGravity(Gravity.CENTER);
+                              t.setShadowLayer(4, 0, 0, Color.BLACK);
+                              cell.addView(t);
+                          }
+                          ResolveInfo app = apps.get(i);
+                          ((Icon) cell.getChildAt(0)).set(app.loadIcon(getPackageManager()));
+                          ((TextView) cell.getChildAt(1)).setText(app.loadLabel(getPackageManager()));
+                          return cell;
+                      }
+                  };
+                  grid.setAdapter(adapter);
+                  grid.setOnItemClickListener((p, v, i, id) -> {
+                      ActivityInfo a = apps.get(i).activityInfo;
+                      startActivity(new Intent(Intent.ACTION_MAIN)
+                          .addCategory(Intent.CATEGORY_LAUNCHER)
+                          .setClassName(a.packageName, a.name)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                  });
+                  root.addView(grid);
+                  setContentView(root);
+              }
+
+              protected void onResume() {
+                  super.onResume();
+                  PackageManager pm = getPackageManager();
+                  apps.clear();
+                  apps.addAll(pm.queryIntentActivities(
+                      new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0));
+                  apps.sort(new ResolveInfo.DisplayNameComparator(pm));
+                  adapter.notifyDataSetChanged();
+                  h.post(tick);
+              }
+
+              protected void onPause() {
+                  super.onPause();
+                  h.removeCallbacks(tick);
+              }
+
+              public void onBackPressed() { }
+
+              static class Icon extends View {
+                  Drawable d;
+                  long until;
+
+                  Icon(Context c) { super(c); }
+
+                  void set(Drawable icon) { d = icon.mutate(); until = 0; invalidate(); }
+
+                  void glitch(int ms) { until = SystemClock.uptimeMillis() + ms; invalidate(); }
+
+                  protected void onDraw(Canvas c) {
+                      if (d == null) return;
+                      int s = Math.min(getWidth(), getHeight());
+                      int x = (getWidth() - s) / 2;
+                      d.setBounds(x, 0, x + s, s);
+                      if (SystemClock.uptimeMillis() >= until) { d.draw(c); return; }
+                      d.setColorFilter(Color.RED, PorterDuff.Mode.SRC_IN);
+                      c.save();
+                      c.translate(R.nextInt(17) - 8, 0);
+                      d.draw(c);
+                      c.restore();
+                      d.clearColorFilter();
+                      for (int y = 0; y < s; y += s / 7) {
+                          c.save();
+                          c.clipRect(0, y, getWidth(), y + s / 7);
+                          if (R.nextInt(3) == 0) c.translate(R.nextInt(21) - 10, 0);
+                          d.draw(c);
+                          c.restore();
+                      }
+                      postInvalidateDelayed(70);
+                  }
+              }
+
+              static class Fondo extends View {
+                  final Paint p = new Paint();
+                  final int[] colores = {0xFFFF001E, 0xFFC80014, 0xFF82000C, 0xFFFF2D2D,
+                                         0xFF777777, 0xFF006478, 0xFF5A2080};
+
+                  Fondo(Context c) { super(c); }
+
+                  protected void onDraw(Canvas c) {
+                      c.drawColor(0xFF040001);
+                      int w = getWidth(), h = getHeight();
+                      for (int i = 0; i < 160; i++) {
+                          int k = R.nextInt(100);
+                          p.setColor(colores[k < 30 ? 0 : k < 55 ? 1 : k < 76 ? 2 : k < 90 ? 3 : 4 + R.nextInt(3)]);
+                          p.setAlpha(150);
+                          int x = R.nextInt(w + 1) - 60, y = R.nextInt(h + 1);
+                          c.drawRect(x, y, x + 10 + R.nextInt(220), y + 2 + R.nextInt(9), p);
+                      }
+                      postInvalidateDelayed(120);
+                  }
+              }
+          }
+          EOF
+      - name: Compilar
+        run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glitch-launcher
+          path: app/build/outputs/apk/debug/app-debug.apk
