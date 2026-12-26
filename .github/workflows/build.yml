@@ -11,6 +11,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: firma-glitch
       - name: Escribir el proyecto
         run: |
           mkdir -p app/src/main/java/com/glitch/launcher
@@ -75,6 +79,15 @@ jobs:
               final List<ResolveInfo> apps = new ArrayList<>();
               GridView grid;
               BaseAdapter adapter;
+              int elegido = -1;
+
+              static String id(ResolveInfo r) { return r.activityInfo.packageName + "/" + r.activityInfo.name; }
+
+              void guardar() {
+                  StringBuilder b = new StringBuilder();
+                  for (ResolveInfo r : apps) b.append(id(r)).append('\n');
+                  getPreferences(0).edit().putString("orden", b.toString()).apply();
+              }
 
               final Runnable tick = new Runnable() {
                   public void run() {
@@ -122,16 +135,30 @@ jobs:
                           ResolveInfo app = apps.get(i);
                           ((Icon) cell.getChildAt(0)).set(app.loadIcon(getPackageManager()));
                           ((TextView) cell.getChildAt(1)).setText(app.loadLabel(getPackageManager()));
+                          cell.setAlpha(i == elegido ? 0.4f : 1f);
                           return cell;
                       }
                   };
                   grid.setAdapter(adapter);
                   grid.setOnItemClickListener((p, v, i, id) -> {
+                      if (elegido >= 0) {
+                          Collections.swap(apps, elegido, i);
+                          elegido = -1;
+                          guardar();
+                          adapter.notifyDataSetChanged();
+                          return;
+                      }
                       ActivityInfo a = apps.get(i).activityInfo;
                       startActivity(new Intent(Intent.ACTION_MAIN)
                           .addCategory(Intent.CATEGORY_LAUNCHER)
                           .setClassName(a.packageName, a.name)
                           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                  });
+                  grid.setOnItemLongClickListener((p, v, i, id) -> {
+                      elegido = i;
+                      adapter.notifyDataSetChanged();
+                      Toast.makeText(Main.this, "Toca el lugar al que quieres moverla", Toast.LENGTH_SHORT).show();
+                      return true;
                   });
                   root.addView(grid);
                   setContentView(root);
@@ -144,6 +171,12 @@ jobs:
                   apps.addAll(pm.queryIntentActivities(
                       new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0));
                   apps.sort(new ResolveInfo.DisplayNameComparator(pm));
+                  List<String> orden = Arrays.asList(getPreferences(0).getString("orden", "").split("\n"));
+                  apps.sort(Comparator.comparingInt((ResolveInfo r) -> {
+                      int k = orden.indexOf(id(r));
+                      return k < 0 ? Integer.MAX_VALUE : k;
+                  }));
+                  elegido = -1;
                   adapter.notifyDataSetChanged();
                   h.post(tick);
               }
